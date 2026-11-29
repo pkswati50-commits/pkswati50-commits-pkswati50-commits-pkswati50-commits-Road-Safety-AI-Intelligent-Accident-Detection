@@ -1,8 +1,7 @@
-"""Train the real-data model and cache its metrics, charts, and hotspot grid.
+"""Train the real-data severity model and cache metrics, charts, and hotspots.
 
-Negative examples are sampled from observed accident grid cells at independently
-sampled times. They are explicitly generated comparison samples, not observed
-no-accident records or invented crash reports.
+The target is fatal/serious versus slight severity among reported collisions;
+the dataset does not contain verified no-collision exposure records.
 """
 import json
 from datetime import datetime
@@ -19,30 +18,12 @@ from sklearn.metrics import (accuracy_score, average_precision_score, f1_score,
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from data_loader import MAPPING_FILE, REAL_DATA_FILE, load_real_accidents
+from data_loader import MAPPING_FILE, REAL_DATA_FILE, load_real_accidents, sha256_file
 from features import CATEGORICAL, FEATURE_COLUMNS, NUMERIC, WEATHER_CLASSES, build_features, cell_center, cell_keys
 
 ROOT = Path(__file__).resolve().parent
 MODEL_DIR = ROOT / "models" / "real"
 PROCESSED_DIR = ROOT / "data" / "processed"
-
-
-def build_negative_samples(accidents: pd.DataFrame, seed: int = 42) -> pd.DataFrame:
-    """Create one grid/time comparison sample per real accident, with target zero."""
-    rng = np.random.default_rng(seed)
-    if accidents.empty:
-        raise ValueError("Cannot create negative samples from an empty dataset.")
-    sample = accidents.sample(n=len(accidents), replace=True, random_state=seed).reset_index(drop=True)
-    result = sample.copy()
-    result["time"] = accidents["time"].min() + pd.to_timedelta(
-        rng.integers(0, max(1, int((accidents["time"].max() - accidents["time"].min()).total_seconds())),
-                    size=len(result)), unit="s")
-    result["hour"] = result["time"].dt.hour
-    result["dow"] = result["time"].dt.dayofweek
-    result["month"] = result["time"].dt.month
-    result["y"] = 0
-    result["severity"] = "No observed accident (generated sample)"
-    return result
 
 
 def _metrics(y_true: np.ndarray, probability: np.ndarray, threshold: float) -> dict:
@@ -111,8 +92,7 @@ def main() -> None:
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     accidents, dataset = load_real_accidents()
-    negative = build_negative_samples(accidents)
-    all_rows = pd.concat([accidents, negative], ignore_index=True).sort_values("time").reset_index(drop=True)
+    all_rows = accidents.sort_values("time").reset_index(drop=True)
     n = len(all_rows)
     train_end, validation_end = int(n * .70), int(n * .85)
     train, validation, test = all_rows.iloc[:train_end], all_rows.iloc[train_end:validation_end], all_rows.iloc[validation_end:]
@@ -148,19 +128,17 @@ def main() -> None:
     result = _metrics(test["y"].to_numpy(), test_probability, threshold)
 
     hotspots = _write_hotspots(accidents)
-    coordinates = train.loc[
-        train["severity"] != "No observed accident (generated sample)", ["lat", "lng"]
-    ]
+    coordinates = train[["lat", "lng"]]
     density_values = np.asarray(list(density.values()), dtype=float)
     bbox = {
         "min_lat": float(coordinates["lat"].min()), "max_lat": float(coordinates["lat"].max()),
         "min_lng": float(coordinates["lng"].min()), "max_lng": float(coordinates["lng"].max()),
     }
-    metadata.update({
+    dataset.update({
         "data_mode": "real", "training_date": datetime.now().date().isoformat(),
         "train_size": int(len(train)), "validation_size": int(len(validation)),
-        "test_size": int(len(test)), "negative_samples": int(len(negative)),
-        "negative_sample_method": "sampled observed grid cells at independently sampled times",
+        "test_size": int(len(test)),
+        "target_definition": "fatal or serious vs slight severity among reported collisions",
     })
     model_meta = {
         "density": density, "val_probs": np.sort(validation_probability),
@@ -178,12 +156,13 @@ def main() -> None:
         "source": dataset["source"], "license": dataset["license"],
         "years_covered": dataset["years_covered"], "rows": int(len(accidents)),
         "training_rows": int(len(all_rows)), "positive_rate": round(float(accidents["y"].mean()), 4),
-        "training_date": metadata["training_date"], "train_size": len(train),
+        "target_definition": dataset["target_definition"],
+        "training_date": dataset["training_date"], "train_size": len(train),
         "validation_size": len(validation), "test_size": len(test),
         "split": {"train": len(train), "validation": len(validation), "test": len(test)},
-        "negative_samples": len(negative), "best_model": "Class-weighted Logistic Regression",
-        "dataset_file_mtime": REAL_DATA_FILE.stat().st_mtime,
-        "mapping_file_mtime": MAPPING_FILE.stat().st_mtime,
+        "best_model": "Class-weighted Logistic Regression",
+        "dataset_sha256": sha256_file(REAL_DATA_FILE),
+        "mapping_sha256": sha256_file(MAPPING_FILE),
         "model_comparison": {"Class-weighted Logistic Regression": {"test": result}},
         "final_calibrated_test": result, "coverage_bbox": bbox, "hotspot_cells": len(hotspots),
         "score_levels": {"Low": "score < 50", "Moderate": "50-79", "High": ">= 80"},
@@ -191,8 +170,8 @@ def main() -> None:
     (MODEL_DIR / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     _write_insights(accidents, dataset)
     print(f"Trained model on {len(train):,} rows; tested on {len(test):,} rows.")
-    print(f"Dataset: {dataset['dataset_name']} ({dataset['years_covered']}); accidents={len(accidents):,}, "
-          f"generated negative comparison samples={len(negative):,}.")
+    print(f"Dataset: {dataset['dataset_name']} ({dataset['years_covered']}); "
+          f"reported collisions={len(accidents):,}.")
     print("Hotspots and real-data chart summaries are cached under data/processed/.")
 
 

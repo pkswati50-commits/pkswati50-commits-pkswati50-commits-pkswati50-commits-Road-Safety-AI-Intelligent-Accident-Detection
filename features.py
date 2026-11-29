@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 
 GRID_SIZE = 0.02
-WEATHER_CLASSES = ["Clear", "Cloudy", "Rain", "Fog", "Storm", "Snow"]
+WEATHER_CLASSES = ["Clear", "Cloudy", "Rain", "Fog", "Storm", "Snow", "Unknown"]
 NUMERIC = ["lat", "lng", "hour", "dow", "month", "temp_c", "humidity",
            "visibility_km", "wind_kmh", "precip_mm", "junction", "crossing",
            "signal", "cell_density"]
@@ -26,6 +26,8 @@ def cell_center(key):
 
 def group_weather(value):
     text = str(value).lower()
+    if text in {"unknown", "missing", "data missing", "-1", "9"}:
+        return "Unknown"
     if any(word in text for word in ("thunder", "storm", "tornado", "squall")):
         return "Storm"
     if any(word in text for word in ("snow", "sleet", "ice", "freez")):

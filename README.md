@@ -20,26 +20,31 @@ the app. Use the virtual-environment Python command above if Windows blocks
 
 ## Use a real accident dataset
 
-The project does not include or download accident records. Obtain a CSV directly
-from a dataset publisher or other source that permits your intended use. The
-previous demo instructions used the
-[Kaggle US Accidents dataset listing](https://www.kaggle.com/datasets/sobhanmoosavi/us-accidents)
-as one example source. Verify the licence and attribution obligations displayed
-for the exact dataset version before use. Licence terms are dataset-specific and
-must not be guessed; put the verified licence, source URL, and dataset name in
-`data/column_mapping.json`. Since no dataset is bundled or selected here, the
-sample mapping intentionally says `Configure...` instead of claiming a licence.
+The configured source is the Department for Transport's [Road Safety Open Data
+(STATS19)](https://www.gov.uk/government/statistical-data-sets/road-safety-open-data),
+using the 2023 collisions file. The dataset listing identifies the
+[UK Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+The mapping also records the direct download URL and the Great Britain coverage
+used by the loader. This is police-reported personal-injury collision data, not
+an exposure dataset or a complete record of all road incidents.
 
-1. Place your CSV at `data/real_accidents.csv`.
-2. Edit `data/column_mapping.json` to map your column names. Required data are a
-   timestamp (one `date_time` column, or both `date` and `time`), latitude,
-   longitude, and severity. Optional weather, junction, crossing, traffic signal,
-   and road type fields can be mapped or left unmapped. Unmapped optional inputs
-   use documented defaults.
-3. Configure `expected_region` for your dataset's geographic bounds. Coordinates
-   outside it are excluded; the trained model separately records its actual
-   training coverage bounding box.
-4. In PowerShell, select real mode and train:
+1. Download the original CSV outside the repository, then create the 50,000-row
+   sample. The helper reads in chunks, retains only mapped columns, and uses
+   uniform reservoir sampling:
+
+   ```powershell
+   Invoke-WebRequest `
+     -Uri "https://data.dft.gov.uk/road-accidents-safety-data/dft-road-casualty-statistics-collision-2023.csv" `
+     -OutFile "$HOME\Downloads\dft-road-casualty-statistics-collision-2023.csv"
+   .\.venv\Scripts\python.exe prepare_real_data.py `
+     --input "$HOME\Downloads\dft-road-casualty-statistics-collision-2023.csv" `
+     --rows 50000
+   ```
+
+   This writes `data/real_accidents.csv`; if the source has fewer than 50,000
+   records, all available rows are retained. The source CSV is not copied into
+   the repository.
+2. Train and run the real-data model in the same PowerShell session:
 
    ```powershell
    $env:DATA_MODE = "real"
@@ -47,22 +52,30 @@ sample mapping intentionally says `Configure...` instead of claiming a licence.
    .\.venv\Scripts\python.exe app.py
    ```
 
-   Keep `DATA_MODE=real` set in the environment where Flask starts. To use the
-   Python entry point instead, run `python app.py`.
+   Keep `DATA_MODE=real` set where Flask starts. To return to the synthetic
+   fallback, use `$env:DATA_MODE = "synthetic"` or open a fresh shell.
+
+For Render, use `python app.py` as the start command and set `DATA_MODE=real`
+plus an identifying `NOMINATIM_USER_AGENT` in the service environment. The app
+binds to Render's `PORT`; deploy the sampled CSV, `models/real/` artifacts, and
+the generated `data/processed/hotspots_real.json`, not the downloaded full
+source CSV. The sample and generated artifacts are small enough to stay below
+GitHub's per-file limit.
 
 If `DATA_MODE=real` is requested but the CSV is missing, invalid, or has not yet
 been used to train the loaded model, the app clearly announces the reason and
 continues with the synthetic model. It never labels a synthetic model as a real
 dataset model. Restart Flask after training to load the new model.
 
-`train_model.py` writes compatible real-model artifacts and metrics to
-`models/real/`, and caches severity-weighted hotspot cells and real-data chart
-summaries in `data/processed/`. This keeps the included synthetic model available
-when switching `DATA_MODE` back to `synthetic`. The training split is time-ordered. It creates one comparison
-negative sample per accident by selecting an observed accident grid cell and an
-independently sampled time. These are generated comparison examples, not observed
-no-accident reports or fabricated accident records. The dashboard identifies them
-as generated samples in About the data.
+`train_model.py` writes the real model and metrics separately under
+`models/real/`, and caches hotspot cells and chart summaries under
+`data/processed/`. The synthetic artifacts remain available. Training uses the
+oldest 70% of records for training, the next 15% for validation, and the newest
+15% for testing. It does not create accident rows or no-accident examples: the
+target is fatal/serious versus slight severity among the reported collisions.
+Consequently, its scores and holdout metrics describe severity conditional on a
+reported collision; they do not estimate the probability that a collision will
+occur. Missing exposure data means neither dataset supports that interpretation.
 
 The loader reads only the fields selected by the column mapping, so personal
 columns such as names, phone numbers, and vehicle identifiers are not imported.
@@ -73,9 +86,18 @@ missing mappings or CSV columns stop real-data loading with a clear error.
 ## Data mode and routes
 
 Set `DATA_MODE` to `synthetic` or `real`; the default is `synthetic`. Both pages
-show the active mode and its source details. The synthetic warning is displayed
-only when the active model/data is synthetic. The Risk Map and Dashboard share
-navigation, typography, colors, and styles.
+show the active mode and dataset name. Place search and reverse lookups use the
+Nominatim service through the Flask endpoint, with a server-side identifying
+User-Agent, cached results, and at least 1.1 seconds between upstream requests.
+For deployment, set `NOMINATIM_USER_AGENT` to identify your application and
+provide a valid contact or project URL, for example
+`RoadSafetyIntelligence/1.0 (https://your-project.example)`. Respect the
+[Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/)
+and keep the displayed OpenStreetMap attribution. Search works globally; places
+outside the training coverage still receive an estimate and are labelled
+“No real accident data for this region, estimate only” in real mode.
+
+The Risk Map and Dashboard share navigation, typography, colors, and styles.
 
 | Route | Description |
 |---|---|
@@ -85,19 +107,23 @@ navigation, typography, colors, and styles.
 | `POST /api/predict` | `{lat, lng, hour?, weather?, junction?, crossing?, signal?}` |
 | `GET /api/hotspots` | Cached hotspot grid cells |
 | `GET /api/model-info` | Latest saved model metrics |
+| `GET /api/geocode?q=` | Nominatim place search / reverse geocoding proxy |
 | `GET /api/insights` | Cached/synthetic chart aggregates |
 
 ## Model and limitations
 
-The model estimates the relative risk of a severe event under the supplied
-conditions. Real accident datasets contain events, not verified exposure or
-no-accident observations; generated comparison samples cannot replace exposure
-data. Reporting bias, missing coordinates, data quality, and geographic coverage
-limit interpretation. Points outside the training bounding box show a low-
-confidence warning. Metrics from synthetic data are not real-world accuracy.
+The synthetic model estimates the relative risk of a simulated severe event.
+The real model estimates fatal/serious severity among reported collisions; it
+does not estimate the likelihood of an accident, because STATS19 does not
+provide verified no-collision exposure records. Reporting bias, missing
+coordinates, data quality, and geographic coverage limit interpretation.
+Points outside the training coverage are still scored but explicitly labelled
+as estimates without real regional accident data. Metrics are holdout
+classification metrics, not proof of real-world predictive accuracy.
 
-Road features (junction, crossing, signal) remain user-supplied scenario controls.
-Weather can be live or manually selected. A district-only file without point
-coordinates is not accepted by this point-level training workflow; it needs a
-separate district-level visualization and must not be represented as precise
-location data.
+During training, junction, pedestrian-crossing, and traffic-signal fields are
+decoded from the mapped STATS19 codes. For live estimates, these remain
+user-supplied scenario controls; weather can be live or manually selected. A
+district-only file without point coordinates is not accepted by this point-level
+training workflow; it needs a separate district-level visualization and must
+not be represented as precise location data.

@@ -30,12 +30,12 @@
   {% block content %}{% endblock %}
 
   <footer class="site-footer">
-    <span>Data mode: {{ data_mode|title }}</span>
     {% if data_mode == "synthetic" %}
-    <strong class="synthetic-label">Synthetic data, not real accidents</strong>
+    <strong class="synthetic-label">Synthetic data · {{ data_metadata.dataset_name }} (not real accidents)</strong>
     {% else %}
-    <span>Source: {{ data_metadata.dataset_name }}, {{ data_metadata.years_covered }}, {{ data_metadata.records }} records</span>
+    <strong>Real data · {{ data_metadata.dataset_name }}</strong>
     {% endif %}
+    <span>{{ data_metadata.years_covered }}, {{ data_metadata.records }} records</span>
     <span>Predictions are estimates, not safety guarantees.</span>
   </footer>
 
@@ -46,15 +46,18 @@
     </div>
     <dl class="about-list">
       <dt>Dataset</dt><dd>{{ data_metadata.dataset_name }}</dd>
-      <dt>Source</dt><dd>{{ data_metadata.source }}</dd>
-      <dt>Licence</dt><dd>{{ data_metadata.license }}</dd>
+      <dt>Source</dt><dd>{% if data_mode == "real" %}<a href="{{ data_metadata.source }}" target="_blank" rel="noopener noreferrer">{{ data_metadata.source }}</a>{% else %}{{ data_metadata.source }}{% endif %}</dd>
+      {% if data_mode == "real" and data_metadata.download_url %}
+      <dt>Download</dt><dd><a href="{{ data_metadata.download_url }}" target="_blank" rel="noopener noreferrer">Original dataset CSV</a></dd>
+      {% endif %}
+      <dt>Licence</dt><dd>{% if data_mode == "real" and data_metadata.license_url %}<a href="{{ data_metadata.license_url }}" target="_blank" rel="noopener noreferrer">{{ data_metadata.license }}</a>{% else %}{{ data_metadata.license }}{% endif %}</dd>
       <dt>Date range</dt><dd>{{ data_metadata.years_covered }}</dd>
       <dt>Records</dt><dd>{{ data_metadata.records }}</dd>
       {% if data_metadata.optional_columns %}
       <dt>Optional fields</dt>
       <dd>{% for field, available in data_metadata.optional_columns.items() %}{{ field }}: {{ "available" if available else "defaulted" }}{% if not loop.last %}; {% endif %}{% endfor %}</dd>
       {% endif %}
-      <dt>Limitations</dt><dd>Accident reporting can be biased; locations and optional road or weather details may be missing. Generated negative samples are comparisons, not observed no-accident reports.</dd>
+      <dt>Limitations</dt><dd>Accident reporting can be biased; locations and optional road or weather details may be missing. Real-data scores estimate severity among reported collisions, not the chance of a collision; verified exposure and no-collision records are unavailable.</dd>
       <dt>Use</dt><dd>Predictions are estimates and are not safety guarantees. Do not rely on them for emergency or route-safety decisions.</dd>
     </dl>
   </dialog>

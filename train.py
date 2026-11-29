@@ -3,10 +3,10 @@ train.py  -  trains, compares, calibrates and saves the accident-risk model.
 
 USAGE
   python train.py                                   # demo mode: synthetic data
-  python train.py --csv data/raw/US_Accidents_March23.csv --rows 300000
+  python train.py --csv data/raw/US_Accidents_March23.csv --rows 300000  # legacy US CSV path
 
 What it does
-  1. Loads real data (US Accidents CSV) or generates a synthetic demo dataset.
+  1. Loads a legacy US Accidents CSV or generates a synthetic demo dataset.
   2. Builds features (features.py) with a TIME-BASED train/val/test split.
   3. Trains Logistic Regression, Random Forest and XGBoost (or HistGradientBoosting
      if xgboost is not installed) with class-imbalance handling.
@@ -16,6 +16,7 @@ What it does
 
 Synthetic artifacts are stored in models/ and hotspots.json. Legacy CSV-trained
 real artifacts are stored separately under models/real/ and hotspots_real.json.
+The configured STATS19 dataset and app real-data mode use train_model.py instead.
 
 Target definition
   * Real CSV  : y = 1 if Severity >= 3 (severe accident), else 0.

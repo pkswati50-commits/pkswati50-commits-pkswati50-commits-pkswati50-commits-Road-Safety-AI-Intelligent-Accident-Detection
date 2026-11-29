@@ -1,0 +1,181 @@
+{
+  "data_mode": "real",
+  "by_hour": [
+    {
+      "k": 0,
+      "n": 707,
+      "rate": 0.0
+    },
+    {
+      "k": 1,
+      "n": 528,
+      "rate": 0.0
+    },
+    {
+      "k": 2,
+      "n": 363,
+      "rate": 0.0
+    },
+    {
+      "k": 3,
+      "n": 318,
+      "rate": 0.0
+    },
+    {
+      "k": 4,
+      "n": 304,
+      "rate": 0.0
+    },
+    {
+      "k": 5,
+      "n": 458,
+      "rate": 0.0
+    },
+    {
+      "k": 6,
+      "n": 949,
+      "rate": 0.0
+    },
+    {
+      "k": 7,
+      "n": 2008,
+      "rate": 0.0
+    },
+    {
+      "k": 8,
+      "n": 3204,
+      "rate": 0.0
+    },
+    {
+      "k": 9,
+      "n": 2206,
+      "rate": 0.0
+    },
+    {
+      "k": 10,
+      "n": 2201,
+      "rate": 0.0
+    },
+    {
+      "k": 11,
+      "n": 2602,
+      "rate": 0.0
+    },
+    {
+      "k": 12,
+      "n": 2800,
+      "rate": 0.0
+    },
+    {
+      "k": 13,
+      "n": 3131,
+      "rate": 0.0
+    },
+    {
+      "k": 14,
+      "n": 3187,
+      "rate": 0.0
+    },
+    {
+      "k": 15,
+      "n": 4293,
+      "rate": 0.0
+    },
+    {
+      "k": 16,
+      "n": 4208,
+      "rate": 0.0
+    },
+    {
+      "k": 17,
+      "n": 4299,
+      "rate": 0.0
+    },
+    {
+      "k": 18,
+      "n": 3431,
+      "rate": 0.0
+    },
+    {
+      "k": 19,
+      "n": 2670,
+      "rate": 0.0
+    },
+    {
+      "k": 20,
+      "n": 1986,
+      "rate": 0.0
+    },
+    {
+      "k": 21,
+      "n": 1654,
+      "rate": 0.0
+    },
+    {
+      "k": 22,
+      "n": 1414,
+      "rate": 0.0
+    },
+    {
+      "k": 23,
+      "n": 1025,
+      "rate": 0.0
+    }
+  ],
+  "by_weather": [
+    {
+      "k": "Clear",
+      "n": 41453,
+      "rate": 0.0
+    },
+    {
+      "k": "Fog",
+      "n": 152,
+      "rate": 0.0
+    },
+    {
+      "k": "Rain",
+      "n": 5709,
+      "rate": 0.0
+    },
+    {
+      "k": "Unknown",
+      "n": 2632,
+      "rate": 0.0
+    }
+  ],
+  "by_severity": [
+    {
+      "k": "High",
+      "n": 13734
+    },
+    {
+      "k": "Low",
+      "n": 36212
+    }
+  ],
+  "record_count": 49946,
+  "dataset": {
+    "dataset_name": "Road Safety Data - Collisions - 2023 (STATS19), Department for Transport",
+    "source": "https://www.gov.uk/government/statistical-data-sets/road-safety-open-data",
+    "download_url": "https://data.dft.gov.uk/road-accidents-safety-data/dft-road-casualty-statistics-collision-2023.csv",
+    "license": "UK Open Government Licence (OGL) v3.0",
+    "license_url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+    "years_covered": "2026-2026",
+    "records": 49946,
+    "optional_columns": {
+      "weather": true,
+      "junction": true,
+      "pedestrian_crossing": true,
+      "traffic_signal": true,
+      "road_type": false
+    },
+    "dropped_private_columns": [],
+    "data_mode": "real",
+    "training_date": "2026-11-30",
+    "train_size": 34962,
+    "validation_size": 7492,
+    "test_size": 7492,
+    "target_definition": "fatal or serious vs slight severity among reported collisions"
+  }
+}

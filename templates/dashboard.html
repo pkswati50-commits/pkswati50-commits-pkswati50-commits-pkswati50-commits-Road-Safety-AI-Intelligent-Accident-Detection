@@ -9,8 +9,8 @@
 {% block content %}
 <main class="page-main dashboard-main">
   <div class="dashboard-title">
-    <div><h1>Safety Analytics</h1><p>Accident history and machine-learning risk intelligence</p></div>
-    <span class="small muted">Data mode: {{ data_mode|title }}</span>
+    <div><h1>Safety Analytics</h1><p>Reported collisions, severity patterns, and location-based estimates</p></div>
+    <span class="data-badge {{ data_mode }}"><strong>{{ data_mode|title }} data</strong><small>{{ data_metadata.dataset_name }}</small></span>
   </div>
   <div id="dashboardError" class="danger-notice" role="alert"></div>
   <section class="card filters" aria-label="Dashboard filters">
@@ -20,18 +20,20 @@
         <button id="searchLocation" type="button">Find</button>
         <div id="placeResults" class="place-results" role="listbox" aria-label="Place suggestions"></div>
       </div>
+      <small><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">Place search © OpenStreetMap contributors</a></small>
     </label>
     <label>Risk category<select id="riskFilter" aria-label="Filter by risk category"><option value="all">All risk levels</option><option value="low">Low</option><option value="moderate">Moderate</option><option value="high">High</option></select></label>
-    <label>Weather<select id="weatherFilter" aria-label="Filter by weather"><option value="all">All weather</option><option>Clear</option><option>Cloudy</option><option>Rain</option><option>Fog</option><option>Storm</option></select></label>
+    <label>Weather<select id="weatherFilter" aria-label="Filter by weather"><option value="all">All weather</option><option>Clear</option><option>Cloudy</option><option>Rain</option><option>Fog</option><option>Storm</option><option>Snow</option><option>Unknown</option></select></label>
     <label>Prediction period<select id="dateFilter" aria-label="Filter predictions by period"><option value="all">All predictions</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label>
     <button class="button-secondary" id="resetFilters" type="button">Reset</button>
   </section>
+  <p class="filter-summary" id="filterSummary" aria-live="polite">Showing all dashboard data.</p>
 
   <section class="kpis" aria-label="Road safety summary">
-    <article class="card"><div class="muted small">Accident records</div><div class="kpi-value" id="totalIncidents">—</div><div class="kpi-sub" id="incidentSub">Loading data…</div></article>
-    <article class="card"><div class="muted small">High-risk grid cells</div><div class="kpi-value" id="highRisk">—</div><div class="kpi-sub">High-risk hotspot grid cells shown on the map</div></article>
-    <article class="card"><div class="muted small">Latest risk estimate</div><div class="kpi-value" id="currentRisk">—</div><div class="kpi-sub" id="currentRiskSub">Based on the latest Risk Map prediction</div></article>
-    <article class="card"><div class="muted small">Prediction count</div><div class="kpi-value" id="predictionCount">—</div><div class="kpi-sub" id="predictionSub">Within active filters</div></article>
+    <article class="card kpi-card records"><div class="muted small">Accident records</div><div class="kpi-value" id="totalIncidents">—</div><div class="kpi-sub" id="incidentSub">Loading data…</div></article>
+    <article class="card kpi-card hotspots"><div class="muted small">High-risk grid cells</div><div class="kpi-value" id="highRisk">—</div><div class="kpi-sub">High-risk hotspot grid cells shown on the map</div></article>
+    <article class="card kpi-card estimate"><div class="muted small">Latest risk estimate</div><div class="kpi-value" id="currentRisk">—</div><div class="kpi-sub" id="currentRiskSub">Based on the latest Risk Map prediction</div></article>
+    <article class="card kpi-card predictions"><div class="muted small">Prediction count</div><div class="kpi-value" id="predictionCount">—</div><div class="kpi-sub" id="predictionSub">Within active filters</div></article>
   </section>
 
   <section class="dashboard-grid">
@@ -64,12 +66,12 @@
     <article class="card">
       <div class="card-header"><div><h2>Risk Distribution</h2><p>Hotspot grid cells by risk level</p></div></div>
       <div class="chart-wrap"><canvas id="riskChart" role="img" aria-label="Hotspot cells by risk level"></canvas></div>
-      <p class="chart-count" id="riskCount"></p>
+      <p class="chart-count" id="riskCount"></p><p class="chart-hint">Click a segment to filter by risk level.</p>
     </article>
     <article class="card">
       <div class="card-header"><div><h2>Weather Impact</h2><p>Accident records grouped by reported weather</p></div></div>
       <div class="chart-wrap"><canvas id="weatherChart" role="img" aria-label="Accident records by weather"></canvas></div>
-      <p class="chart-count" id="weatherCount"></p>
+      <p class="chart-count" id="weatherCount"></p><p class="chart-hint">Click a bar to filter predictions by weather.</p>
     </article>
     <article class="card">
       <div class="card-header"><div><h2>Severity Distribution</h2><p>Records grouped by normalized severity</p></div></div>
@@ -81,7 +83,7 @@
       <div class="chart-wrap"><canvas id="modelChart" role="img" aria-label="Model performance metrics"></canvas></div>
       <div class="model-details" id="modelDetails"></div>
       <p class="metric-note" id="metricNote" {% if data_mode != "synthetic" %}hidden{% endif %}>Metrics are measured on synthetic data and do not reflect real-world accuracy.</p>
-      <p class="metric-note" id="realMetricNote" {% if data_mode != "real" %}hidden{% endif %}>Real-data evaluation uses generated negative comparison samples and does not establish real-world accuracy.</p>
+      <p class="metric-note" id="realMetricNote" {% if data_mode != "real" %}hidden{% endif %}>Evaluation is fatal/serious versus slight severity among reported collisions; it does not estimate collision likelihood or establish real-world accuracy.</p>
     </article>
   </section>
 
@@ -112,7 +114,6 @@ let selectedLocation = null;
 const charts = {};
 let searchTimer = null;
 let searchSequence = 0;
-let lastReverseLookup = 0;
 const reverseCache = new Map();
 const chartBase = {
   responsive: true, maintainAspectRatio: false,
@@ -182,6 +183,25 @@ function renderAll() {
   renderMap();
   renderCharts(metrics);
   renderTables();
+  renderFilterSummary();
+}
+function renderFilterSummary() {
+  const active = [];
+  if (selectedLocation) active.push(`Place: ${selectedLocation.label}`);
+  if ($("riskFilter").value !== "all")
+    active.push(`Risk: ${$("riskFilter").selectedOptions[0].text}`);
+  if ($("weatherFilter").value !== "all")
+    active.push(`Weather: ${$("weatherFilter").value}`);
+  if ($("dateFilter").value !== "all")
+    active.push(`Period: ${$("dateFilter").selectedOptions[0].text}`);
+  $("filterSummary").textContent = active.length
+    ? `Active filters — ${active.join(" · ")}. Choose the active chart category again or Reset to clear.`
+    : "Showing all dashboard data. Use filters or click a chart category to narrow the view.";
+}
+function toggleChartFilter(id, value) {
+  const control = $(id);
+  control.value = control.value.toLowerCase() === value.toLowerCase() ? "all" : value;
+  loadDashboard();
 }
 function uniquePlaces(places) {
   const seen = new Set();
@@ -206,8 +226,7 @@ async function searchPlaces() {
   }
   results.textContent = "Searching places…";
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=10&accept-language=en&q=${encodeURIComponent(query)}`;
-    const response = await fetch(url);
+    const response = await fetch(`/api/geocode?q=${encodeURIComponent(query)}`);
     if (!response.ok) throw new Error("Place search failed.");
     const candidates = uniquePlaces(await response.json());
     if (sequence !== searchSequence) return;
@@ -236,12 +255,8 @@ async function searchPlaces() {
 async function placeName(lat, lng) {
   const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
   if (reverseCache.has(key)) return reverseCache.get(key);
-  const request = (async () => {
-    const delay = Math.max(0, 1100 - (Date.now() - lastReverseLookup));
-    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-    lastReverseLookup = Date.now();
-    return fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=14`);
-  })()
+  const params = new URLSearchParams({lat: String(lat), lon: String(lng)});
+  const request = fetch(`/api/geocode?${params}`)
     .then(response => response.ok ? response.json() : Promise.reject(new Error("Place lookup failed.")))
     .then(data => data.name || data.display_name || `${lat.toFixed(4)}, ${lng.toFixed(4)}`)
     .catch(() => `${lat.toFixed(4)}, ${lng.toFixed(4)}`);
@@ -314,6 +329,12 @@ function renderCharts(metrics) {
     type: "doughnut",
     data: {labels: riskLevels, datasets: [{data: riskCounts, backgroundColor: riskLevels.map(level => colors[level]), borderWidth: 3, borderColor: "#fff"}]},
     options: {responsive: true, maintainAspectRatio: false, cutout: "62%",
+      onClick: (_event, elements) => {
+        if (elements.length) toggleChartFilter("riskFilter", riskLevels[elements[0].index].toLowerCase());
+      },
+      onHover: (event, elements) => {
+        if (event.native && event.native.target) event.native.target.style.cursor = elements.length ? "pointer" : "default";
+      },
       plugins: {legend: {position: "bottom"}, tooltip: {callbacks: {label: context =>
         `${context.label}: ${context.parsed.toLocaleString("en-IN")} grid cells`}}}}
   });
@@ -325,9 +346,16 @@ function renderCharts(metrics) {
     type: "bar",
     data: {labels: weather.map(item => item.k), datasets: [{label: "Accident records",
       data: weather.map(item => Number(item.n || 0)), backgroundColor: "#e0a020", borderRadius: 4}]},
-    options: {...chartBase, indexAxis: "y", plugins: {...chartBase.plugins, tooltip: {callbacks: {
-      label: context => `${context.parsed.x.toLocaleString("en-IN")} accident records`
-    }}}}
+    options: {...chartBase, indexAxis: "y",
+      onClick: (_event, elements) => {
+        if (elements.length) toggleChartFilter("weatherFilter", weather[elements[0].index].k);
+      },
+      onHover: (event, elements) => {
+        if (event.native && event.native.target) event.native.target.style.cursor = elements.length ? "pointer" : "default";
+      },
+      plugins: {...chartBase.plugins, tooltip: {callbacks: {
+        label: context => `${context.parsed.x.toLocaleString("en-IN")} accident records`
+      }}}}
   });
   $("weatherCount").textContent = `${weatherTotal.toLocaleString("en-IN")} records included`;
 
@@ -365,9 +393,10 @@ function renderCharts(metrics) {
   const training = metrics.split || {};
   $("modelDetails").textContent = [
     `Dataset: ${metrics.data_source || "Unavailable"}`,
+    metrics.target_definition ? `Target: ${metrics.target_definition}` : "",
     `Training date: ${metrics.training_date || "Unavailable"}`,
     `Train / validation / test sizes: ${training.train ?? metrics.train_size ?? "—"} / ${training.validation ?? metrics.validation_size ?? "—"} / ${training.test ?? metrics.test_size ?? "—"}`
-  ].join(" · ");
+  ].filter(Boolean).join(" · ");
   $("metricNote").hidden = summary.data_mode !== "synthetic";
   $("realMetricNote").hidden = summary.data_mode !== "real";
 }
@@ -398,7 +427,7 @@ $("locationSearch").addEventListener("input", () => {
   searchTimer = setTimeout(() => {
     if (query.length >= 2) searchPlaces();
     else $("placeResults").replaceChildren();
-  }, 450);
+  }, 1000);
 });
 $("locationSearch").addEventListener("keydown", event => {
   if (event.key === "Enter") { event.preventDefault(); searchPlaces(); }

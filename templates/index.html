@@ -14,8 +14,13 @@
   </section>
 
   <aside class="map-panel" aria-label="Risk prediction and scenario controls">
-    <h1>Road Safety Intelligence</h1>
-    <p class="intro">Search or click the map to estimate road risk at a location.</p>
+    <div class="panel-heading">
+      <div>
+        <h1>Road Safety Intelligence</h1>
+        <p class="intro">Search or click the map to estimate road risk at a location.</p>
+      </div>
+      <span class="data-badge {{ data_mode }}"><strong>{{ data_mode|title }} data</strong><small>{{ data_metadata.dataset_name }}</small></span>
+    </div>
 
     <form class="search-form" id="searchForm" role="search">
       <label class="sr-only" for="placeQuery">Search for a place</label>
@@ -23,6 +28,7 @@
       <button type="submit">Search</button>
     </form>
     <div id="placeSuggestions" class="suggestions" role="status" aria-live="polite" aria-label="Place suggestions"></div>
+    <p class="small muted">Place search: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
 
     <section id="result" class="result-section" aria-live="polite" aria-busy="false">
       <div id="panelLoading" class="empty-state" role="status">
@@ -42,7 +48,7 @@
           </div>
         </div>
         <p id="predictionError" class="result-error" role="alert" hidden></p>
-        <p id="coverageWarning" class="warning" role="status" hidden>Outside the area covered by the training data, so confidence is low.</p>
+        <p id="coverageWarning" class="warning" role="status" hidden></p>
         <p class="recommendation" id="recommendation"></p>
         <h2>Why this score</h2>
         <ul class="factor-list" id="factors"></ul>
@@ -95,6 +101,7 @@
 "use strict";
 const CENTER = {{ center|tojson }};
 const CUTS = {{ cuts|tojson }};
+const DATA_MODE = {{ data_mode|tojson }};
 const COLORS = {Low: "#2f9e6e", Moderate: "#e0a020", High: "#d1403a"};
 const $ = id => document.getElementById(id);
 const levelOf = score => score >= CUTS.high ? "High" : score >= CUTS.moderate ? "Moderate" : "Low";
@@ -234,8 +241,13 @@ function renderPrediction(data) {
   $("plaque").className = `score-plaque ${level}`;
   $("score").textContent = data.risk_score;
   $("level").textContent = `${level} risk`;
-  $("probability").textContent = `${(data.probability * 100).toFixed(0)}% model probability of a severe accident`;
+  $("probability").textContent = DATA_MODE === "real"
+    ? `${(data.probability * 100).toFixed(0)}% model probability of fatal/serious severity among reported collisions`
+    : `${(data.probability * 100).toFixed(0)}% model probability of a severe accident`;
   $("recommendation").textContent = data.recommendation;
+  $("coverageWarning").textContent = DATA_MODE === "real"
+    ? "No real accident data for this region, estimate only"
+    : "Outside the area covered by the training data, so confidence is low.";
   $("coverageWarning").hidden = !data.outside_coverage;
   $("factors").innerHTML = data.top_factors.length
     ? data.top_factors.map(factor =>
@@ -320,8 +332,7 @@ async function searchPlaces() {
   if (!query) return;
   $("placeSuggestions").textContent = "Searching…";
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&accept-language=en&q=${encodeURIComponent(query)}`;
-    const response = await fetch(url);
+    const response = await fetch(`/api/geocode?q=${encodeURIComponent(query)}`);
     if (!response.ok) throw new Error("Place search failed.");
     const places = uniquePlaces(await response.json());
     if (!places.length) {
@@ -330,7 +341,6 @@ async function searchPlaces() {
       return;
     }
     showSuggestions(places);
-    choosePlace(places[0]);
   } catch (error) {
     $("placeSuggestions").textContent = `Place search failed: ${error.message}`;
     $("placeQuery").setAttribute("aria-expanded", "false");

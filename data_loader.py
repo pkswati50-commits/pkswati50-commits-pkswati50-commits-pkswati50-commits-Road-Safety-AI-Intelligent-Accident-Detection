@@ -1,4 +1,5 @@
 """Load, normalize, and report on user-provided accident CSV data."""
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,15 @@ PRIVATE_COLUMN_TERMS = ("name", "phone", "mobile", "vehicle_number", "license_pl
                         "registration", "email", "address", "contact")
 
 
+def _code_text(value: Any) -> str:
+    text = str(value).strip().lower()
+    try:
+        number = float(text)
+    except ValueError:
+        return text
+    return str(int(number)) if number.is_integer() else text
+
+
 def _read_mapping() -> dict[str, Any]:
     try:
         mapping = json.loads(MAPPING_FILE.read_text(encoding="utf-8"))
@@ -22,8 +32,20 @@ def _read_mapping() -> dict[str, Any]:
     return mapping
 
 
-def normalize_severity(value: Any) -> str:
-    text = str(value).strip().lower()
+def sha256_file(path: Path | str) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def normalize_severity(value: Any, value_mapping: dict[str, str] | None = None) -> str:
+    text = _code_text(value)
+    if value_mapping:
+        mapped = value_mapping.get(text)
+        if mapped in {"High", "Moderate", "Low"}:
+            return mapped
     if text in {"3", "4", "5"} or any(term in text for term in
                                       ("high", "severe", "fatal", "critical", "serious", "major")):
         return "High"
@@ -38,19 +60,33 @@ def normalize_severity(value: Any) -> str:
     return "High" if number >= 3 else "Moderate" if number == 2 else "Low" if number > 0 else "Unknown"
 
 
-def _as_flag(value: Any) -> int:
+def _as_flag(value: Any, value_mapping: dict[str, int] | None = None) -> int:
     if pd.isna(value):
         return 0
+    if value_mapping:
+        mapped = value_mapping.get(_code_text(value))
+        if mapped in {0, 1}:
+            return mapped
     if isinstance(value, str):
-        return int(value.strip().lower() in {"1", "true", "yes", "y"})
+        text = value.strip().lower()
+        if text in {"true", "yes", "y"}:
+            return 1
+        try:
+            return int(float(text) > 0)
+        except ValueError:
+            return 0
     try:
-        return int(float(value) != 0)
+        return int(float(value) > 0)
     except (TypeError, ValueError):
         return 0
 
 
-def normalize_weather(value: Any) -> str:
-    text = str(value).lower()
+def normalize_weather(value: Any, value_mapping: dict[str, str] | None = None) -> str:
+    text = _code_text(value)
+    if value_mapping:
+        text = value_mapping.get(text, text).lower()
+    if text in {"unknown", "missing", "data missing", "-1", "9"}:
+        return "Unknown"
     if any(term in text for term in ("thunder", "storm", "tornado", "squall")):
         return "Storm"
     if any(term in text for term in ("fog", "mist", "haze", "smoke")):
@@ -71,9 +107,10 @@ def _report(raw: pd.DataFrame, rows_loaded: int, dropped: dict[str, int],
     if not frame.empty:
         print(f"  Date range: {frame['time'].min().date()} to {frame['time'].max().date()}")
     print("  Missing source values:")
-    for normalized, source_column in mapping.items():
-        if normalized in {"dataset_name", "source", "license", "expected_region"}:
-            continue
+    column_keys = ("date_time", "date", "time", "latitude", "longitude", "severity",
+                   "weather", "junction", "pedestrian_crossing", "traffic_signal", "road_type")
+    for normalized in column_keys:
+        source_column = mapping.get(normalized)
         if source_column and source_column in raw.columns:
             missing = raw[source_column].isna().mean() * 100
             print(f"    {source_column}: {missing:.1f}%")
@@ -121,7 +158,17 @@ def load_real_accidents(path: Path | str = REAL_DATA_FILE) -> tuple[pd.DataFrame
     frame["time"] = pd.to_datetime(raw_time, errors="coerce", format="mixed")
     frame["lat"] = pd.to_numeric(raw[mapping["latitude"]], errors="coerce")
     frame["lng"] = pd.to_numeric(raw[mapping["longitude"]], errors="coerce")
-    frame["severity"] = raw[mapping["severity"]].map(normalize_severity)
+    severity_mapping = {
+        str(key).strip().lower(): str(value).strip()
+        for key, value in mapping.get("severity_values", {}).items()
+    }
+    weather_mapping = {
+        str(key).strip().lower(): str(value).strip()
+        for key, value in mapping.get("weather_values", {}).items()
+    }
+    frame["severity"] = raw[mapping["severity"]].map(
+        lambda value: normalize_severity(value, severity_mapping)
+    )
     dropped: dict[str, int] = {}
 
     invalid_time = frame["time"].isna()
@@ -151,17 +198,23 @@ def load_real_accidents(path: Path | str = REAL_DATA_FILE) -> tuple[pd.DataFrame
     valid["hour"] = valid["time"].dt.hour.astype(int)
     valid["dow"] = valid["time"].dt.dayofweek.astype(int)
     valid["month"] = valid["time"].dt.month.astype(int)
-    valid["weather"] = (raw.loc[valid.index, mapping["weather"]].map(normalize_weather)
+    valid["weather"] = (raw.loc[valid.index, mapping["weather"]].map(
+                            lambda value: normalize_weather(value, weather_mapping))
                         if mapping.get("weather") in raw.columns else "Clear")
     optional_defaults = {
-        "junction": ("junction", 0), "crossing": ("pedestrian_crossing", 0),
-        "signal": ("traffic_signal", 0),
+        "junction": ("junction", "junction_values", 0),
+        "crossing": ("pedestrian_crossing", "pedestrian_crossing_values", 0),
+        "signal": ("traffic_signal", "traffic_signal_values", 0),
     }
-    for target, (mapping_key, default) in optional_defaults.items():
+    for target, (mapping_key, values_key, default) in optional_defaults.items():
         column = mapping.get(mapping_key)
         if column and column in raw.columns:
             values = raw.loc[valid.index, column]
-            valid[target] = values.map(_as_flag)
+            value_mapping = {
+                _code_text(key): int(value)
+                for key, value in mapping.get(values_key, {}).items()
+            }
+            valid[target] = values.map(lambda value: _as_flag(value, value_mapping))
         else:
             valid[target] = default
     valid["road_type"] = (raw.loc[valid.index, mapping["road_type"]].astype(str)
@@ -183,7 +236,9 @@ def load_real_accidents(path: Path | str = REAL_DATA_FILE) -> tuple[pd.DataFrame
     metadata = {
         "dataset_name": mapping.get("dataset_name", "Unspecified dataset"),
         "source": mapping.get("source", "Unspecified"),
+        "download_url": mapping.get("download_url", ""),
         "license": mapping.get("license", "Unspecified; configure data/column_mapping.json"),
+        "license_url": mapping.get("license_url", ""),
         "years_covered": (f"{valid['time'].min().year}-{valid['time'].max().year}"
                           if not valid.empty else "Unavailable"),
         "records": int(len(valid)),

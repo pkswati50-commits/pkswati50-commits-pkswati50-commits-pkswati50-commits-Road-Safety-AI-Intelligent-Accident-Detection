@@ -11,15 +11,20 @@ Routes
 """
 import json
 import math
+import os
+import time
 from math import isfinite
 from pathlib import Path
 from datetime import datetime, timedelta
 from threading import Lock
+from urllib.error import URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 from flask import Flask, abort, jsonify, render_template, request, send_from_directory
 
 from config import DATA_MODE
-from data_loader import MAPPING_FILE, REAL_DATA_FILE, load_real_accidents
+from data_loader import MAPPING_FILE, REAL_DATA_FILE, load_real_accidents, sha256_file
 from risk_engine import RiskEngine
 from weather import fetch_weather
 
@@ -34,13 +39,11 @@ if DATA_MODE == "real" and REAL_DATA_FILE.is_file():
     try:
         real_records, real_metadata = load_real_accidents()
         candidate_engine = RiskEngine("real")
-        trained_data_mtime = candidate_engine.metrics.get("dataset_file_mtime")
-        trained_mapping_mtime = candidate_engine.metrics.get("mapping_file_mtime")
         artifacts_match_data = (
             candidate_engine.metrics.get("data_mode") == "real"
             and candidate_engine.metrics.get("data_source") == real_metadata["dataset_name"]
-            and trained_data_mtime == REAL_DATA_FILE.stat().st_mtime
-            and trained_mapping_mtime == MAPPING_FILE.stat().st_mtime
+            and candidate_engine.metrics.get("dataset_sha256") == sha256_file(REAL_DATA_FILE)
+            and candidate_engine.metrics.get("mapping_sha256") == sha256_file(MAPPING_FILE)
         )
         if artifacts_match_data:
             engine = candidate_engine
@@ -70,6 +73,13 @@ engine.metrics.setdefault(
 )
 prediction_history = []
 prediction_history_lock = Lock()
+NOMINATIM_USER_AGENT = (
+    os.environ.get("NOMINATIM_USER_AGENT", "").strip()
+    or "RoadSafetyIntelligence/1.0 (road-safety-ai Flask app)"
+)
+geocode_lock = Lock()
+geocode_last_request = 0.0
+geocode_cache = {}
 DATA_METADATA = {
     "dataset_name": engine.metrics.get("data_source", "Synthetic demo data"),
     "years_covered": "Synthetic demonstration period",
@@ -136,6 +146,55 @@ def api_weather():
     return jsonify(fetch_weather(lat, lng))
 
 
+def _nominatim_lookup(params: dict) -> dict | list:
+    global geocode_last_request
+    cache_key = tuple(sorted(params.items()))
+    with geocode_lock:
+        if cache_key in geocode_cache:
+            return geocode_cache[cache_key]
+        wait = 1.1 - (time.monotonic() - geocode_last_request)
+        if wait > 0:
+            time.sleep(wait)
+        query = urlencode(params)
+        req = Request(
+            f"https://nominatim.openstreetmap.org/{'reverse' if 'lat' in params else 'search'}?{query}",
+            headers={"User-Agent": NOMINATIM_USER_AGENT, "Accept": "application/json"},
+        )
+        try:
+            with urlopen(req, timeout=8) as response:
+                result = json.load(response)
+        finally:
+            geocode_last_request = time.monotonic()
+        if len(geocode_cache) >= 512:
+            geocode_cache.pop(next(iter(geocode_cache)))
+        geocode_cache[cache_key] = result
+        return result
+
+
+@app.get("/api/geocode")
+def api_geocode():
+    query = request.args.get("q", "").strip()
+    if query:
+        if len(query) > 200:
+            return jsonify(error="Place search must be 200 characters or fewer."), 400
+        params = {
+            "format": "jsonv2", "addressdetails": "1", "limit": "10",
+            "accept-language": "en", "q": query,
+        }
+    else:
+        try:
+            lat = _num(request.args, "lat", -90, 90)
+            lng = _num(request.args, "lon", -180, 180)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        params = {"format": "jsonv2", "lat": str(lat), "lon": str(lng), "zoom": "14"}
+    try:
+        return jsonify(_nominatim_lookup(params))
+    except (URLError, TimeoutError, OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        app.logger.warning("Nominatim lookup failed: %s", exc)
+        return jsonify(error="Place lookup is temporarily unavailable."), 502
+
+
 @app.post("/api/predict")
 def api_predict():
     data = request.get_json(silent=True) or {}
@@ -162,6 +221,7 @@ def api_predict():
     result["weather"] = {k: (round(v, 1) if isinstance(v, float) else v) for k, v in wx.items()}
     result["location"] = {"lat": round(lat, 5), "lng": round(lng, 5)}
     result["outside_coverage"] = engine.is_outside_coverage(lat, lng)
+    result["data_mode"] = ACTIVE_DATA_MODE
     with prediction_history_lock:
         prediction_history.append({
             "timestamp": datetime.now().isoformat(timespec="seconds"),
@@ -317,4 +377,4 @@ def dashboard_summary():
 
 
 if __name__ == "__main__":
-    app.run(debug=False, host="127.0.0.1", port=5000)
+    app.run(debug=False, host="0.0.0.0", port=int(os.environ.get("PORT", "5000")))

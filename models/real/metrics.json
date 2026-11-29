@@ -1,0 +1,57 @@
+{
+  "data_mode": "real",
+  "data_source": "Road Safety Data - Collisions - 2023 (STATS19), Department for Transport",
+  "source": "https://www.gov.uk/government/statistical-data-sets/road-safety-open-data",
+  "license": "UK Open Government Licence (OGL) v3.0",
+  "years_covered": "2026-2026",
+  "rows": 49946,
+  "training_rows": 49946,
+  "positive_rate": 0.275,
+  "target_definition": "fatal or serious vs slight severity among reported collisions",
+  "training_date": "2026-11-30",
+  "train_size": 34962,
+  "validation_size": 7492,
+  "test_size": 7492,
+  "split": {
+    "train": 34962,
+    "validation": 7492,
+    "test": 7492
+  },
+  "best_model": "Class-weighted Logistic Regression",
+  "dataset_sha256": "2cc487d0ca87f39b00aa38850c0e28e6c72ac22cfe8cd45e3aca681824f31293",
+  "mapping_sha256": "34f68ff20c72c4324ce9bf4f49b60945fa865dad2f8bf68746f65ed607009439",
+  "model_comparison": {
+    "Class-weighted Logistic Regression": {
+      "test": {
+        "accuracy": 0.3194,
+        "precision": 0.2824,
+        "recall": 0.9455,
+        "f1": 0.4349,
+        "roc_auc": 0.5604,
+        "pr_auc": 0.3351,
+        "threshold": 0.215
+      }
+    }
+  },
+  "final_calibrated_test": {
+    "accuracy": 0.3194,
+    "precision": 0.2824,
+    "recall": 0.9455,
+    "f1": 0.4349,
+    "roc_auc": 0.5604,
+    "pr_auc": 0.3351,
+    "threshold": 0.215
+  },
+  "coverage_bbox": {
+    "min_lat": 49.914986,
+    "max_lat": 60.779758,
+    "min_lng": -7.369828,
+    "max_lng": 1.757945
+  },
+  "hotspot_cells": 15412,
+  "score_levels": {
+    "Low": "score < 50",
+    "Moderate": "50-79",
+    "High": ">= 80"
+  }
+}
