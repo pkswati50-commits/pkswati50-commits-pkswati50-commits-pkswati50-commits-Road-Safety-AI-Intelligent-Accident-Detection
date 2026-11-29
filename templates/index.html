@@ -1,0 +1,344 @@
+{% extends "base.html" %}
+{% block title %}Risk Map | Road Safety Intelligence{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+{% endblock %}
+{% block content %}
+<main class="map-layout">
+  <section class="map-shell" aria-label="Road risk map">
+    <div id="map" role="application" aria-label="Interactive road risk map. Click to predict risk."></div>
+    <div id="mapError" class="map-error" role="alert" hidden></div>
+    <div id="mapLoading" class="map-loading" role="status" aria-live="polite">
+      <span class="loading"><i class="spinner" aria-hidden="true"></i><span id="mapLoadingText">Loading map tiles and hotspot data…</span></span>
+    </div>
+  </section>
+
+  <aside class="map-panel" aria-label="Risk prediction and scenario controls">
+    <h1>Road Safety Intelligence</h1>
+    <p class="intro">Search or click the map to estimate road risk at a location.</p>
+
+    <form class="search-form" id="searchForm" role="search">
+      <label class="sr-only" for="placeQuery">Search for a place</label>
+      <input type="search" id="placeQuery" placeholder="Search a place, e.g. Mysuru" autocomplete="off" aria-controls="placeSuggestions" aria-expanded="false">
+      <button type="submit">Search</button>
+    </form>
+    <div id="placeSuggestions" class="suggestions" role="status" aria-live="polite" aria-label="Place suggestions"></div>
+
+    <section id="result" class="result-section" aria-live="polite" aria-busy="false">
+      <div id="panelLoading" class="empty-state" role="status">
+        <span class="loading"><i class="spinner" aria-hidden="true"></i>Loading road risk data…</span>
+      </div>
+      <div id="empty" class="empty-state" hidden>
+        <strong>No location selected</strong>
+        Search for a place or click anywhere on the map to run a risk prediction.
+      </div>
+      <div id="prediction" hidden>
+        <div class="score-plaque" id="plaque">
+          <div class="score" id="score">—</div>
+          <div>
+            <div class="level" id="level">Calculating…</div>
+            <small>Risk score out of 100</small>
+            <div class="small muted" id="probability">Model probability unavailable</div>
+          </div>
+        </div>
+        <p id="predictionError" class="result-error" role="alert" hidden></p>
+        <p id="coverageWarning" class="warning" role="status" hidden>Outside the area covered by the training data, so confidence is low.</p>
+        <p class="recommendation" id="recommendation"></p>
+        <h2>Why this score</h2>
+        <ul class="factor-list" id="factors"></ul>
+        <h2>Conditions used</h2>
+        <div class="conditions" id="conditions"></div>
+        <p class="small muted" id="weatherNote"></p>
+        <h2>Risk through the day</h2>
+        <div class="hour-strip" id="hours" aria-label="Risk score by hour"></div>
+        <div class="hour-axis" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
+        <div class="risk-legend" aria-label="Risk level legend">
+          <span><i style="background:var(--low)"></i>Low</span>
+          <span><i style="background:var(--moderate)"></i>Moderate</span>
+          <span><i style="background:var(--high)"></i>High</span>
+        </div>
+        <p class="small muted">Hover or focus a bar for its hour and score. Outlined bar is the hour used.</p>
+      </div>
+    </section>
+
+    <fieldset class="scenario">
+      <legend>Try a different scenario</legend>
+      <div class="row"><label><input type="checkbox" id="liveTime" checked> Use current local time</label></div>
+      <div class="row">
+        <label class="sr-only" for="hour">Hour of day</label>
+        <input type="range" id="hour" min="0" max="23" value="12" disabled>
+        <output id="hourOut" for="hour">12:00</output>
+      </div>
+      <div class="row">
+        <label for="weather">Weather</label>
+        <select id="weather">
+          <option>Live</option><option>Clear</option><option>Cloudy</option>
+          <option>Rain</option><option>Fog</option><option>Storm</option>
+        </select>
+      </div>
+      <div class="row"><label><input type="checkbox" id="junction"> Junction nearby</label></div>
+      <div class="row"><label><input type="checkbox" id="crossing"> Pedestrian crossing nearby</label></div>
+      <div class="row"><label><input type="checkbox" id="signal"> Traffic signal present</label></div>
+    </fieldset>
+
+    <p class="panel-footer">
+      The score ranks this point against the model's evaluation conditions.
+      Low is under {{ cuts.moderate }}, Moderate is {{ cuts.moderate }}–{{ cuts.high - 1 }},
+      and High is {{ cuts.high }} and above.
+    </p>
+  </aside>
+</main>
+{% endblock %}
+{% block scripts %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+const CENTER = {{ center|tojson }};
+const CUTS = {{ cuts|tojson }};
+const COLORS = {Low: "#2f9e6e", Moderate: "#e0a020", High: "#d1403a"};
+const $ = id => document.getElementById(id);
+const levelOf = score => score >= CUTS.high ? "High" : score >= CUTS.moderate ? "Moderate" : "Low";
+const map = L.map("map").setView(CENTER, 10);
+const tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+}).addTo(map);
+let marker = null;
+let point = null;
+let requestSequence = 0;
+let timer = null;
+let hotspotsReady = false;
+let tilesReady = false;
+let loadFallbackTimer = setTimeout(() => finishMapLoading(), 12000);
+
+function finishMapLoading() {
+  $("mapLoading").hidden = true;
+  $("panelLoading").hidden = true;
+  if (!point) $("empty").hidden = false;
+}
+tiles.once("load", () => { tilesReady = true; if (hotspotsReady) finishMapLoading(); });
+tiles.once("tileerror", () => {
+  $("mapLoadingText").textContent = "Map tiles are unavailable; loading risk data…";
+});
+setTimeout(() => { if (!tilesReady) finishMapLoading(); }, 12000);
+
+const legend = L.control({position: "bottomleft"});
+legend.onAdd = () => {
+  const element = L.DomUtil.create("div", "map-legend");
+  element.setAttribute("aria-label", "Hotspot risk legend");
+  element.innerHTML = "<b>Historical hotspots</b><br>" +
+    Object.entries(COLORS).map(([label, color]) =>
+      `<i style="background:${color}"></i>${label}`).join("<br>");
+  return element;
+};
+legend.addTo(map);
+
+fetch("/api/hotspots")
+  .then(response => {
+    if (!response.ok) throw new Error("Hotspot data could not be loaded.");
+    return response.json();
+  })
+  .then(hotspots => {
+    hotspots.forEach(hotspot => {
+      L.circle([hotspot.lat, hotspot.lng], {
+        radius: 800, color: COLORS[hotspot.level], weight: 1,
+        fillColor: COLORS[hotspot.level], fillOpacity: .3
+      }).bindTooltip(`${hotspot.level} hotspot · ${hotspot.count} records`)
+        .addTo(map).on("click", event => {
+          L.DomEvent.stopPropagation(event);
+          selectPoint(event.latlng);
+        });
+    });
+    hotspotsReady = true;
+    if (tilesReady) finishMapLoading();
+  })
+  .catch(error => {
+    hotspotsReady = true;
+    $("mapError").textContent = `${error.message} The map can still be used to request predictions.`;
+    $("mapError").hidden = false;
+    if (tilesReady) finishMapLoading();
+    else setTimeout(finishMapLoading, 2500);
+  })
+  .finally(() => clearTimeout(loadFallbackTimer));
+
+map.on("click", event => selectPoint(event.latlng));
+
+function selectPoint(latlng) {
+  point = latlng;
+  if (marker) marker.setLatLng(latlng);
+  else marker = L.marker(latlng, {alt: "Selected prediction location"}).addTo(map);
+  $("empty").hidden = true;
+  $("prediction").hidden = false;
+  runPrediction();
+}
+
+function localHour() {
+  return new Date().getHours();
+}
+function setHourDisplay(hour) {
+  $("hourOut").textContent = `${String(hour).padStart(2, "0")}:00`;
+}
+function showPredictionLoading() {
+  $("result").setAttribute("aria-busy", "true");
+  $("prediction").hidden = false;
+  $("plaque").className = "score-plaque";
+  $("predictionError").hidden = true;
+  $("coverageWarning").hidden = true;
+  $("score").textContent = "…";
+  $("level").textContent = "Calculating risk…";
+  $("probability").textContent = "Updating estimate…";
+  $("recommendation").textContent = "Checking current conditions and estimating risk.";
+  $("factors").replaceChildren();
+  $("conditions").replaceChildren();
+  $("hours").replaceChildren();
+}
+
+async function runPrediction() {
+  if (!point) return;
+  const sequence = ++requestSequence;
+  showPredictionLoading();
+  const hour = $("liveTime").checked ? localHour() : Number($("hour").value);
+  if ($("liveTime").checked) {
+    $("hour").value = String(hour);
+    setHourDisplay(hour);
+  }
+  const payload = {
+    lat: point.lat, lng: point.lng, hour,
+    weather: $("weather").value,
+    junction: $("junction").checked,
+    crossing: $("crossing").checked,
+    signal: $("signal").checked
+  };
+  try {
+    const response = await fetch("/api/predict", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (sequence !== requestSequence) return;
+    if (!response.ok) throw new Error(data.error || "Prediction failed.");
+    renderPrediction(data);
+  } catch (error) {
+    if (sequence !== requestSequence) return;
+    $("predictionError").textContent = `Could not get a prediction: ${error.message}`;
+    $("predictionError").hidden = false;
+    $("level").textContent = "Prediction unavailable";
+    $("probability").textContent = "No estimate available";
+    $("recommendation").textContent = "Check your connection and try again.";
+  } finally {
+    if (sequence === requestSequence) $("result").setAttribute("aria-busy", "false");
+  }
+}
+
+function renderPrediction(data) {
+  const level = data.risk_level;
+  $("plaque").className = `score-plaque ${level}`;
+  $("score").textContent = data.risk_score;
+  $("level").textContent = `${level} risk`;
+  $("probability").textContent = `${(data.probability * 100).toFixed(0)}% model probability of a severe accident`;
+  $("recommendation").textContent = data.recommendation;
+  $("coverageWarning").hidden = !data.outside_coverage;
+  $("factors").innerHTML = data.top_factors.length
+    ? data.top_factors.map(factor =>
+      `<li><span>${factor.factor}</span><span>+${factor.impact_pct} pts</span></li>`).join("")
+    : "<li><span>No major risk factors detected</span><span></span></li>";
+
+  const weather = data.weather;
+  const fields = [
+    [weather.weather, "Weather"], [`${weather.temp_c} °C`, "Temperature"],
+    [`${weather.visibility_km} km`, "Visibility"], [`${weather.wind_kmh} km/h`, "Wind"],
+    [`${weather.precip_mm} mm`, "Rain"], [`${String(weather.hour).padStart(2, "0")}:00`, "Hour used"]
+  ];
+  $("conditions").innerHTML = fields.map(([value, label]) =>
+    `<div><b>${value}</b><small>${label}</small></div>`).join("");
+  $("weatherNote").textContent = weather.source === "live"
+    ? "Weather fetched for this point."
+    : weather.source === "manual" ? "Weather set manually; live reading ignored." : weather.note || "";
+
+  $("hours").innerHTML = data.hourly.map((score, hour) => {
+    const label = `${String(hour).padStart(2, "0")}:00 — risk score ${score}`;
+    return `<button type="button" class="${hour === weather.hour ? "used" : ""}"
+      style="--bar-height:${Math.max(4, score)}%;--bar-color:${COLORS[levelOf(score)]}"
+      title="${label}" aria-label="${label}" tabindex="0"></button>`;
+  }).join("");
+}
+
+const queuePrediction = () => {
+  clearTimeout(timer);
+  timer = setTimeout(runPrediction, 180);
+};
+["weather", "junction", "crossing", "signal"].forEach(id =>
+  $(id).addEventListener("change", queuePrediction));
+$("liveTime").addEventListener("change", () => {
+  $("hour").disabled = $("liveTime").checked;
+  if ($("liveTime").checked) {
+    $("hour").value = String(localHour());
+    setHourDisplay(localHour());
+  }
+  queuePrediction();
+});
+$("hour").addEventListener("input", () => {
+  setHourDisplay(Number($("hour").value));
+  queuePrediction();
+});
+if ($("liveTime").checked) {
+  $("hour").value = String(localHour());
+  setHourDisplay(localHour());
+}
+
+function uniquePlaces(candidates) {
+  const seen = new Set();
+  return candidates.filter(place => {
+    const name = String(place.display_name || "").trim().toLocaleLowerCase();
+    const key = `${name}|${Number(place.lat).toFixed(5)}|${Number(place.lon).toFixed(5)}`;
+    if (!name || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 5);
+}
+function showSuggestions(places) {
+  const container = $("placeSuggestions");
+  container.replaceChildren();
+  places.forEach(place => {
+    const option = document.createElement("button");
+    option.type = "button";
+    option.setAttribute("role", "option");
+    option.textContent = place.display_name;
+    option.addEventListener("click", () => choosePlace(place));
+    container.appendChild(option);
+  });
+  $("placeQuery").setAttribute("aria-expanded", String(places.length > 0));
+}
+function choosePlace(place) {
+  const selected = L.latLng(Number(place.lat), Number(place.lon));
+  $("placeQuery").value = place.display_name;
+  showSuggestions([]);
+  map.setView(selected, 13);
+  selectPoint(selected);
+}
+async function searchPlaces() {
+  const query = $("placeQuery").value.trim();
+  if (!query) return;
+  $("placeSuggestions").textContent = "Searching…";
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&accept-language=en&q=${encodeURIComponent(query)}`;
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Place search failed.");
+    const places = uniquePlaces(await response.json());
+    if (!places.length) {
+      $("placeSuggestions").textContent = "No matching places found.";
+        $("placeQuery").setAttribute("aria-expanded", "false");
+      return;
+    }
+    showSuggestions(places);
+    choosePlace(places[0]);
+  } catch (error) {
+    $("placeSuggestions").textContent = `Place search failed: ${error.message}`;
+    $("placeQuery").setAttribute("aria-expanded", "false");
+  }
+}
+$("searchForm").addEventListener("submit", event => {
+  event.preventDefault();
+  searchPlaces();
+});
+</script>
+{% endblock %}

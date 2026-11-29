@@ -1,0 +1,95 @@
+{
+  "data_mode": "synthetic",
+  "training_date": "2026-11-29",
+  "data_source": "Synthetic demo data (not real accidents)",
+  "rows": 60000,
+  "positive_rate": 0.2166,
+  "split": {
+    "train": 42000,
+    "validation": 9000,
+    "test": 9000,
+    "test_period": [
+      "2025-09-14",
+      "2025-12-30"
+    ]
+  },
+  "best_model": "Logistic Regression",
+  "model_comparison": {
+    "Logistic Regression": {
+      "validation": {
+        "accuracy": 0.6921,
+        "precision": 0.3666,
+        "recall": 0.6042,
+        "f1": 0.4563,
+        "roc_auc": 0.7203,
+        "pr_auc": 0.4286,
+        "threshold": 0.5156
+      },
+      "test": {
+        "accuracy": 0.6857,
+        "precision": 0.3804,
+        "recall": 0.616,
+        "f1": 0.4703,
+        "roc_auc": 0.7132,
+        "pr_auc": 0.4258,
+        "threshold": 0.5156
+      }
+    },
+    "Random Forest": {
+      "validation": {
+        "accuracy": 0.6451,
+        "precision": 0.3342,
+        "recall": 0.6644,
+        "f1": 0.4447,
+        "roc_auc": 0.7149,
+        "pr_auc": 0.4145,
+        "threshold": 0.4089
+      },
+      "test": {
+        "accuracy": 0.651,
+        "precision": 0.3569,
+        "recall": 0.6739,
+        "f1": 0.4666,
+        "roc_auc": 0.7143,
+        "pr_auc": 0.427,
+        "threshold": 0.4089
+      }
+    },
+    "Gradient Boosting (sklearn)": {
+      "validation": {
+        "accuracy": 0.556,
+        "precision": 0.2873,
+        "recall": 0.7268,
+        "f1": 0.4118,
+        "roc_auc": 0.6504,
+        "pr_auc": 0.3235,
+        "threshold": 0.3458
+      },
+      "test": {
+        "accuracy": 0.549,
+        "precision": 0.2946,
+        "recall": 0.7106,
+        "f1": 0.4166,
+        "roc_auc": 0.6513,
+        "pr_auc": 0.3352,
+        "threshold": 0.3458
+      }
+    }
+  },
+  "final_calibrated_test": {
+    "accuracy": 0.6857,
+    "precision": 0.3804,
+    "recall": 0.616,
+    "f1": 0.4703,
+    "roc_auc": 0.7132,
+    "pr_auc": 0.4258,
+    "threshold": 0.2313,
+    "brier_score": 0.1567,
+    "brier_score_uncalibrated": 0.213
+  },
+  "score_levels": {
+    "Low": "score < 50",
+    "Moderate": "50-79",
+    "High": ">= 80"
+  }
+}

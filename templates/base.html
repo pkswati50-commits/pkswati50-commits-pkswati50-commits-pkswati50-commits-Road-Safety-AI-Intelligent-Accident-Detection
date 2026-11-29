@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Road Safety Intelligence{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="Road Safety Intelligence home">
+      <span class="brand-mark" aria-hidden="true">R</span>
+      <span><strong>Road Safety</strong><small>Intelligence</small></span>
+    </a>
+    <nav class="site-nav" aria-label="Main navigation">
+      <a href="/" {% if request.path == '/' %}aria-current="page"{% endif %}>Risk Map</a>
+      <a href="/dashboard" {% if request.path == '/dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
+    </nav>
+    <div class="header-actions">
+      <span class="backend-status" id="backendStatus" role="status"><i aria-hidden="true"></i>Backend connected</span>
+      <button class="button button-secondary about-trigger" id="aboutOpen" type="button">About the data</button>
+    </div>
+  </header>
+
+  {% if mode_notice %}
+  <div class="mode-notice" role="status">{{ mode_notice }}</div>
+  {% endif %}
+
+  {% block content %}{% endblock %}
+
+  <footer class="site-footer">
+    <span>Data mode: {{ data_mode|title }}</span>
+    {% if data_mode == "synthetic" %}
+    <strong class="synthetic-label">Synthetic data, not real accidents</strong>
+    {% else %}
+    <span>Source: {{ data_metadata.dataset_name }}, {{ data_metadata.years_covered }}, {{ data_metadata.records }} records</span>
+    {% endif %}
+    <span>Predictions are estimates, not safety guarantees.</span>
+  </footer>
+
+  <dialog class="about-dialog" id="aboutData" aria-labelledby="aboutTitle">
+    <div class="dialog-head">
+      <h2 id="aboutTitle">About the data</h2>
+      <button class="icon-button" id="aboutClose" type="button" aria-label="Close data information">×</button>
+    </div>
+    <dl class="about-list">
+      <dt>Dataset</dt><dd>{{ data_metadata.dataset_name }}</dd>
+      <dt>Source</dt><dd>{{ data_metadata.source }}</dd>
+      <dt>Licence</dt><dd>{{ data_metadata.license }}</dd>
+      <dt>Date range</dt><dd>{{ data_metadata.years_covered }}</dd>
+      <dt>Records</dt><dd>{{ data_metadata.records }}</dd>
+      {% if data_metadata.optional_columns %}
+      <dt>Optional fields</dt>
+      <dd>{% for field, available in data_metadata.optional_columns.items() %}{{ field }}: {{ "available" if available else "defaulted" }}{% if not loop.last %}; {% endif %}{% endfor %}</dd>
+      {% endif %}
+      <dt>Limitations</dt><dd>Accident reporting can be biased; locations and optional road or weather details may be missing. Generated negative samples are comparisons, not observed no-accident reports.</dd>
+      <dt>Use</dt><dd>Predictions are estimates and are not safety guarantees. Do not rely on them for emergency or route-safety decisions.</dd>
+    </dl>
+  </dialog>
+
+  <script>
+    const aboutDialog = document.getElementById("aboutData");
+    document.getElementById("aboutOpen").addEventListener("click", () => aboutDialog.showModal());
+    document.getElementById("aboutClose").addEventListener("click", () => aboutDialog.close());
+    window.addEventListener("click", event => {
+      if (event.target === aboutDialog) aboutDialog.close();
+    });
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

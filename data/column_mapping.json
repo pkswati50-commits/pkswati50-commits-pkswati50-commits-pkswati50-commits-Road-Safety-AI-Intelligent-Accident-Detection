@@ -1,0 +1,20 @@
+{
+  "dataset_name": "Configure dataset name",
+  "source": "Configure dataset download URL",
+  "license": "Configure dataset licence",
+  "date_time": "Start_Time",
+  "latitude": "Start_Lat",
+  "longitude": "Start_Lng",
+  "severity": "Severity",
+  "weather": "Weather_Condition",
+  "junction": "Junction",
+  "pedestrian_crossing": "Crossing",
+  "traffic_signal": "Traffic_Signal",
+  "road_type": null,
+  "expected_region": {
+    "min_lat": 11.0,
+    "max_lat": 14.5,
+    "min_lng": 74.0,
+    "max_lng": 79.0
+  }
+}
